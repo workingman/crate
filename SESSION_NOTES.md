@@ -1,5 +1,5 @@
 # Session Notes
-_Last updated: Mon Dec 7, 2026, ~11 PM PST_
+_Last updated: Mon Dec 7, 2026, ~11:30 PM PST_
 
 ## Project Context
 `crate` is a Docker-based personal Linux workstation image (Ubuntu 24.04, arm64) used as a persistent singleton dev sandbox. Ghostty on Mac connects to the container via `crate-connect`. The container mounts `~/docker-home` as `/home/crate` (persistent home) and `~/dev` as `/home/crate/dev`. Toolchain: wrangler, miniflare, glab, gh, terraform, vault, gcloud, cloudflared, flarectl, rclone, trivy, pandoc, opencode, claude-code, varlock, and (new) rustup + Playwright system libs.
@@ -7,9 +7,9 @@ _Last updated: Mon Dec 7, 2026, ~11 PM PST_
 Runtime is decoupled from the git repo: `~/dev/crate` is source, `~/.local/opt/crate` is deployed runtime, `~/.local/bin` holds entry points. Run `./scripts/deploy` after repo changes. Per AGENTS.md: repo is source of truth; hot-patches to the running container are temporary until the image is rebuilt. Agent can't run `sudo` or `rm -rf`; Geoff runs those.
 
 ## Current Status
-Branch `fix/mcp-auth-regression`, committed but **not yet rebuilt or pushed**. This session redesigned the image as **one generic image everywhere**; work vs home "flavor" is data in the persistent home (`~/docker-home`) plus host `.env`. Geoff will pull the repo on his HOME Mac, build there (no WARP), push to a registry, and pull on the work Mac. Future crate development moves to the home machine.
+Branch `fix/mcp-auth-regression` is **pushed** (head `ea6a95c`) and Geoff is merging the PR to `main` himself (no `gh` on the work Mac; PR opened via the GitHub compare URL). The image has **not been rebuilt or published yet**. This session redesigned the image as **one generic image everywhere**; work vs home "flavor" is data in the persistent home (`~/docker-home`) plus host `.env`. Geoff will pull the repo on his HOME Mac, build there (no WARP), push to a registry, and pull on the work Mac. Future crate development moves to the home machine.
 
-Changes this session (all committed):
+## Completed This Session
 - Rust moved above the `ARG UID/GID/USERNAME` block (cache stability; `chmod -R a+rwX` instead of `chown`). Playwright libs + Rust added to image.
 - Corp CA **removed from the build** (`CORP_CA_B64` gone). `entrypoint.sh` now installs `~/.corp-ca.pem` into the trust store on every container start (first thing, before any network call).
 - `entrypoint.sh` runs `~/.crate/start.d/*.sh` hooks (sorted, every start, idempotent, non-fatal) -- the "flavor" mechanism.
@@ -28,7 +28,7 @@ Changes this session (all committed):
 - [ ] Post-recreate verification: `rustc --version`; `type oc` shows `exec opencode --auto`; Playwright libs present; `~/.cargo` intact; `gcloud --version` (if WITH_GCLOUD=1).
 - [ ] Enable Claude Code via harness-proxy (see earlier notes: register crate SSH key at gitlab.cfdata.org, `cloudflared access login`, `cargo install --locked --git ssh://git@gitlab.cfdata.org/cloudflare/devtools/ai/harness-proxy.git harness-proxy`; no systemd user session, so `harness-proxy run` foreground; could become a start.d hook). `libssl-dev` is now in the image.
 - [ ] Fix `scripts/crate-versions`: prints `kubectl`/`helm` which aren't installed.
-- [ ] Open PR `fix/mcp-auth-regression` -> `main` only when Geoff says so. Check whether the GitHub repo (`workingman/crate`) is public; the only corp-flavored content is `work/` (hostnames only).
+- [ ] Confirm the PR merged and the home Mac is on `main`. Check whether `workingman/crate` is public; the only corp-flavored content is `work/` (hostnames only). Optionally `brew install gh` for next time.
 - [ ] Optional: CI (arm64 runner) to rebuild + push weekly; guardrail diff for `/etc/skel-devbox/bashrc.default`.
 
 ## Key Decisions Made
