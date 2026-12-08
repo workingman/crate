@@ -180,6 +180,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-freefont-ttf \
     && rm -rf /var/lib/apt/lists/*
 
+# ---------- Rust (rustup + stable toolchain) ----------
+# Split on purpose:
+#   * RUSTUP_HOME (toolchains) is baked into the image at /usr/local/rustup, and the
+#     rustup/cargo/rustc proxies live in /usr/local/cargo/bin — /home/crate is a bind
+#     mount that would shadow anything baked under ~.
+#   * CARGO_HOME is deliberately left at its default (~/.cargo, persistent) so that
+#     ~/.cargo/config.toml (private registries) and `cargo install`ed binaries
+#     (e.g. harness-proxy) survive container recreation. ~/.cargo/bin is on PATH
+#     after the image's proxies, so stale proxies there can't shadow the image's.
+# Sits above the UID/GID/USERNAME ARGs on purpose so a UID change doesn't bust this
+# layer (or anything below it). Because the user doesn't exist yet, write access for
+# `rustup update` / `rustup component add` is granted with a+rwX instead of chown.
+# libssl-dev: needed to `cargo install` anything using openssl-sys (harness-proxy).
+# CARGO_HOME is set only for the install step so the proxies land in /usr/local/cargo.
+# --no-modify-path: PATH is set via ENV below, not by editing dotfiles.
+ENV RUSTUP_HOME=/usr/local/rustup
+RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL https://sh.rustup.rs \
+         | CARGO_HOME=/usr/local/cargo sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable \
+    && chmod -R a+rwX "${RUSTUP_HOME}" /usr/local/cargo
+
 # ---------- user (build args late so UID/GID changes don't bust upstream tool cache) ----------
 ARG UID=501
 ARG GID=20
@@ -204,25 +226,7 @@ RUN set -eux; \
     echo "${USERNAME} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME}; \
     chmod 0440 /etc/sudoers.d/${USERNAME}
 
-# ---------- Rust (rustup + stable toolchain) ----------
-# Split on purpose:
-#   * RUSTUP_HOME (toolchains) is baked into the image at /usr/local/rustup, and the
-#     rustup/cargo/rustc proxies live in /usr/local/cargo/bin — /home/crate is a bind
-#     mount that would shadow anything baked under ~.
-#   * CARGO_HOME is deliberately left at its default (~/.cargo, persistent) so that
-#     ~/.cargo/config.toml (private registries) and `cargo install`ed binaries
-#     (e.g. harness-proxy) survive container recreation. ~/.cargo/bin is on PATH
-#     after the image's proxies, so stale proxies there can't shadow the image's.
-# libssl-dev: needed to `cargo install` anything using openssl-sys (harness-proxy).
-# CARGO_HOME is set only for the install step so the proxies land in /usr/local/cargo.
-# --no-modify-path: PATH is set via ENV below, not by editing dotfiles.
-ENV RUSTUP_HOME=/usr/local/rustup
-RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL https://sh.rustup.rs \
-         | CARGO_HOME=/usr/local/cargo sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable \
-    && chown -R ${UID}:${GID} "${RUSTUP_HOME}" /usr/local/cargo
-
+# PATH needs ${USERNAME}, so it lives below the ARGs (metadata-only; no rebuild cost).
 ENV PATH=/usr/local/cargo/bin:/home/${USERNAME}/.local/bin:/home/${USERNAME}/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # ---------- VOLATILE: npm globals (claude-code + opencode ship near-daily) ----------

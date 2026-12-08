@@ -7,3 +7,11 @@
 *.swo
 .tmp
 README.md
+# Keep secrets/scratch out of the build context (nothing here is COPY'd)
+.env
+.env.*
+tmp
+.locks
+SESSION_NOTES.md
+IDEAS.md
+AGENTS.md
