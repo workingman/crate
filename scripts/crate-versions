@@ -21,6 +21,8 @@ docker run --rm "$CRATE_IMAGE" bash -lc '
     printf "%-13s %s\n" "kubectl"     "$(kubectl version --client 2>&1 | head -1 | awk "{print \$3}")"
     printf "%-13s %s\n" "helm"        "$(helm version --short 2>&1)"
     printf "%-13s %s\n" "cloudflared" "$(cloudflared --version 2>&1 | head -1 | awk "{print \$3}")"
+    printf "%-13s %s\n" "rustup"      "$(rustup --version 2>/dev/null | head -1 | awk "{print \$2}")"
+    printf "%-13s %s\n" "rustc"       "$(rustc --version 2>/dev/null | awk "{print \$2}")"
     printf "%-13s %s\n" "yq"          "$(yq --version 2>&1 | awk "{print \$NF}")"
     printf "%-13s %s\n" "jq"          "$(jq --version 2>&1)"
     printf "%-13s %s\n" "ripgrep"     "$(rg --version 2>&1 | head -1 | awk "{print \$2}")"

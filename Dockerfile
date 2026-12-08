@@ -139,6 +139,47 @@ RUN npm install -g --omit=dev wrangler miniflare
 # ---------- varlock (AI-safe env/secrets manager) ----------
 RUN curl -sSfL https://varlock.dev/install.sh | sh -s
 
+# ---------- Playwright / headless Chromium system libraries ----------
+# Same package set `playwright install-deps chromium` pulls on Ubuntu 24.04.
+# Browsers themselves live in ~/.cache/ms-playwright (persistent home), so only
+# the OS-level libs + fonts + xvfb belong in the image. Kept above the user
+# section so a UID change doesn't bust this layer.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libasound2t64 \
+        libatk-bridge2.0-0t64 \
+        libatk1.0-0t64 \
+        libatspi2.0-0t64 \
+        libcairo2 \
+        libcups2t64 \
+        libdbus-1-3 \
+        libdrm2 \
+        libgbm1 \
+        libglib2.0-0t64 \
+        libnspr4 \
+        libnss3 \
+        libpango-1.0-0 \
+        libx11-6 \
+        libxcb1 \
+        libxcomposite1 \
+        libxdamage1 \
+        libxext6 \
+        libxfixes3 \
+        libxkbcommon0 \
+        libxrandr2 \
+        xvfb \
+        fonts-noto-color-emoji \
+        fonts-unifont \
+        libfontconfig1 \
+        libfreetype6 \
+        xfonts-cyrillic \
+        xfonts-scalable \
+        fonts-liberation \
+        fonts-ipafont-gothic \
+        fonts-wqy-zenhei \
+        fonts-tlwg-loma-otf \
+        fonts-freefont-ttf \
+    && rm -rf /var/lib/apt/lists/*
+
 # ---------- user (build args late so UID/GID changes don't bust upstream tool cache) ----------
 ARG UID=501
 ARG GID=20
@@ -163,7 +204,26 @@ RUN set -eux; \
     echo "${USERNAME} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME}; \
     chmod 0440 /etc/sudoers.d/${USERNAME}
 
-ENV PATH=/home/${USERNAME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# ---------- Rust (rustup + stable toolchain) ----------
+# Split on purpose:
+#   * RUSTUP_HOME (toolchains) is baked into the image at /usr/local/rustup, and the
+#     rustup/cargo/rustc proxies live in /usr/local/cargo/bin — /home/crate is a bind
+#     mount that would shadow anything baked under ~.
+#   * CARGO_HOME is deliberately left at its default (~/.cargo, persistent) so that
+#     ~/.cargo/config.toml (private registries) and `cargo install`ed binaries
+#     (e.g. harness-proxy) survive container recreation. ~/.cargo/bin is on PATH
+#     after the image's proxies, so stale proxies there can't shadow the image's.
+# libssl-dev: needed to `cargo install` anything using openssl-sys (harness-proxy).
+# CARGO_HOME is set only for the install step so the proxies land in /usr/local/cargo.
+# --no-modify-path: PATH is set via ENV below, not by editing dotfiles.
+ENV RUSTUP_HOME=/usr/local/rustup
+RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL https://sh.rustup.rs \
+         | CARGO_HOME=/usr/local/cargo sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable \
+    && chown -R ${UID}:${GID} "${RUSTUP_HOME}" /usr/local/cargo
+
+ENV PATH=/usr/local/cargo/bin:/home/${USERNAME}/.local/bin:/home/${USERNAME}/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # ---------- VOLATILE: npm globals (claude-code + opencode ship near-daily) ----------
 # Runs as root (before USER); HOME intentionally NOT set so npm doesn't write its

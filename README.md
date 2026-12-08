@@ -189,8 +189,10 @@ Cache note: the cert layer only rebuilds when the `CORP_CA_B64` value actually c
 - **Vault CLI** (talks to the separate `vault` container — see "Vault" above)
 - **varlock** (AI-safe env/secrets manager)
 - **cloudflared** (Cloudflare Tunnel client)
+- **Rust** (`rustup` + stable toolchain, minimal profile; toolchain in `/usr/local/rustup`; `~/.cargo` stays in the persistent home for config and `cargo install`ed binaries)
 - **rclone** (cloud storage CLI — native R2, GCS, S3 support)
 - **trivy** (vulnerability scanner — npm deps, container images, IaC, secrets)
+- **Playwright system libs** (headless Chromium deps + fonts + `xvfb`; browsers cache in `~/.cache/ms-playwright`)
 - **claude-code** + **opencode-ai**
 - **yq** (Mike Farah's YAML processor)
 - Standard utilities: `git`, `vim`, `tmux`, `htop`, `jq`, `ripgrep`, `fzf`, `tree`, and friends
