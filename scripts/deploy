@@ -39,7 +39,7 @@ if [ -f "$REPO_DIR/.env" ]; then
     echo "    opt:  $OPT_DIR/{compose.yaml,.env}"
 else
     echo "    opt:  $OPT_DIR/compose.yaml  (no .env in repo — skipped)"
-    echo "    WARN: $OPT_DIR/.env missing — set UID/GID/CORP_CA_B64 there or builds/runs may misbehave." >&2
+    echo "    WARN: $OPT_DIR/.env missing — set UID/GID (and optionally GITLAB_HOST, CRATE_IMAGE, WITH_GCLOUD) there or builds/runs may misbehave." >&2
 fi
 
 # --- provenance stamp ---

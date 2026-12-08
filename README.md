@@ -54,7 +54,11 @@ not setting up Vault.
 ./scripts/crate-rebuild
 ```
 
-Corp CA cert is injected at runtime — no build-time secret needed. See the TLS section below.
+The image is generic: no corp CA and no work config is baked in. Per-machine "flavor" (corp CA, startup
+hooks) lives in the persistent home — see "Per-machine flavor" and "Corporate CA / TLS inspection" below.
+Build on a network without TLS interception, or skip building and pull the prebuilt image — see "Registry".
+
+Optional build arg (set in `.env`): `WITH_GCLOUD=0` skips google-cloud-cli (~1 GB).
 
 > **Never run `docker build` directly.** The scripts pass the correct build args (UID, GID, USERNAME=crate).
 > Running `docker build` by hand risks leaking shell env vars like `$USERNAME` as build args, producing a broken image.
@@ -102,7 +106,7 @@ and you should land at `crate@crate:~$`.
 Home directory is persisted via `~/docker-home` volume mount. `~/dev` is mounted at `/home/crate/dev`.
 
 > **Note:** Build via `./scripts/crate-build` / `crate-rebuild` (thin wrappers over `docker compose build`).
-> They pick up build args and the corp CA (`CORP_CA_B64`) from `.env`. `USERNAME` is pinned in
+> They pick up build args (`UID`, `GID`, `WITH_GCLOUD`) from `.env`. `USERNAME` is pinned in
 > `compose.yaml`, so there's no risk of leaking shell env vars as build args.
 
 ---
@@ -151,30 +155,44 @@ For tools that don't use a local callback server:
 
 ### Corporate CA / TLS inspection
 
-If you're behind a TLS-intercepting proxy (Cloudflare WARP, Zscaler, etc.), the corp CA
-must be in the image's trust store at build time or `curl`/apt steps fail with
-`self-signed certificate in certificate chain`.
+If you're behind a TLS-intercepting proxy (Cloudflare WARP, Zscaler, etc.), the corp CA must be in the
+container's trust store or `curl`/`wrangler`/`git` fail with `self-signed certificate in certificate chain`.
 
-A CA cert is **public** (not a secret), so it's passed as a base64 build arg via `.env`.
-On a clean machine (home Mac, CI) leave it empty and the build skips it.
+The CA is **not** in the image. Put the PEM at `~/docker-home/.corp-ca.pem` (export from Keychain Access:
+search "Cloudflare for Teams ECC Certificate Authority" → Export as .pem). `entrypoint.sh` installs it into the
+system trust store on every container start (a no-op if unchanged), so rotating the cert is just: replace
+the file and `docker compose restart`. `./scripts/crate-check-ca` validates the PEM first. Node trusts it via
+`NODE_EXTRA_CA_CERTS` (points at the system bundle). Tools that ignore the system store (e.g. Python
+`requests`) may need `REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt`.
 
-**Regenerate `CORP_CA_B64` when the cert rotates:**
+---
 
-```bash
-# 1. Export the cert from Keychain Access:
-#    search "Cloudflare for Teams ECC Certificate Authority" → Export as .pem
-#    → save to ~/docker-home/.corp-ca.pem
-#
-# 2. Refresh the .env line (run from the crate repo dir):
-sed -i '' '/^CORP_CA_B64=/d' .env
-printf 'CORP_CA_B64=%s\n' "$(base64 < ~/docker-home/.corp-ca.pem | tr -d '\n')" >> .env
+## Per-machine flavor (work vs home)
 
-# 3. Rebuild:
-docker compose build
-```
+One generic image everywhere; the flavor is data in the persistent home (`~/docker-home`) plus a few
+host-side `.env` values:
 
-Cache note: the cert layer only rebuilds when the `CORP_CA_B64` value actually changes
-(i.e. on cert rotation), not on every build.
+| Where | What |
+|---|---|
+| `~/docker-home/.corp-ca.pem` | Corp CA, installed at every start (work machines only) |
+| `~/docker-home/.crate/start.d/*.sh` | Startup hooks, run in sorted order on every container start. Must be idempotent; a failure warns but doesn't block. |
+| host `.env` `GITLAB_HOST` | glab host (default `gitlab.com`; work: `gitlab.cfdata.org`) |
+| host `.env` `CRATE_IMAGE` | image to run (default `crate:latest`) |
+
+`work/` holds the Cloudflare-corp pieces (`10-cloudflare-corp.sh` hook). Nothing in it is baked into the image;
+it can move to its own private repo without touching anything else.
+
+> **TODO:** `~/docker-home` is hand-assembled, unversioned state with no bootstrap or backup. Automate
+> creating it on a fresh machine and decide how to protect it. See `docs/registry.md` (TODO section).
+
+---
+
+## Registry (build once at home, pull on work)
+
+Build the image on an un-intercepted machine and publish it to the Cloudflare managed registry
+(`scripts/crate-push`); other machines pull it (`scripts/crate-pull`) instead of building. Full
+instructions, caveats and the GHCR fallback are in [`docs/registry.md`](docs/registry.md). These scripts
+are untested as of this writing.
 
 ---
 
@@ -192,6 +210,7 @@ Cache note: the cert layer only rebuilds when the `CORP_CA_B64` value actually c
 - **Rust** (`rustup` + stable toolchain, minimal profile; toolchain in `/usr/local/rustup`; `~/.cargo` stays in the persistent home for config and `cargo install`ed binaries)
 - **rclone** (cloud storage CLI — native R2, GCS, S3 support)
 - **trivy** (vulnerability scanner — npm deps, container images, IaC, secrets)
+- **gcloud** (Google Cloud CLI; optional, `WITH_GCLOUD=0` to skip)
 - **Playwright system libs** (headless Chromium deps + fonts + `xvfb`; browsers cache in `~/.cache/ms-playwright`)
 - **claude-code** + **opencode-ai**
 - **yq** (Mike Farah's YAML processor)

@@ -26,22 +26,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && locale-gen \
     && rm -rf /var/lib/apt/lists/*
 
-# ---------- corporate CA (build-time injection) ----------
-# Behind a TLS-intercepting proxy (Cloudflare WARP, Zscaler)? The corp CA must
-# be in the trust store BEFORE any curl/apt-over-https calls below, or they
-# fail with "self-signed certificate in certificate chain".
-#
-# A CA cert is PUBLIC (not a secret), so we pass it as a base64 build arg via
-# .env. Empty by default → skipped on clean machines (home Mac, CI).
-# See README "Corporate CA cert" for how to regenerate CORP_CA_B64.
-ARG CORP_CA_B64=""
-RUN if [ -n "$CORP_CA_B64" ]; then \
-        echo "$CORP_CA_B64" | base64 -d > /usr/local/share/ca-certificates/corp-ca.crt && \
-        update-ca-certificates && \
-        echo "Installed corporate CA cert."; \
-    else \
-        echo "No corp CA provided; using default trust store."; \
-    fi
+# ---------- corporate CA: NOT baked in ----------
+# This image is generic and must build on any machine. A TLS-intercepting proxy's
+# CA (Cloudflare WARP, Zscaler) is installed at container START by entrypoint.sh
+# from ~/.corp-ca.pem in the persistent home. Build on an un-intercepted network
+# (or pull the prebuilt image from the registry) -- see README "Registry".
 
 # yq is not in default Ubuntu repos; install Mike Farah's standalone binary (multi-arch).
 RUN ARCH=$(dpkg --print-architecture) \
@@ -49,8 +38,9 @@ RUN ARCH=$(dpkg --print-architecture) \
     && chmod +x /usr/local/bin/yq
 
 ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
-# Node.js doesn't use the system CA store — point it at the corp CA so
-# wrangler and other Node tools work through Cloudflare WARP / TLS inspection.
+# Node.js doesn't use the system CA store — point it at the system bundle (which
+# entrypoint.sh extends with ~/.corp-ca.pem when present) so wrangler and other
+# Node tools work through Cloudflare WARP / TLS inspection.
 ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
 # Force Node DNS to prefer IPv4 so 'localhost' binds to 127.0.0.1 (not ::1).
 # Note: Docker port forwarding (any runtime — Colima, Docker Desktop, etc.)
@@ -97,13 +87,18 @@ RUN curl -fsSL https://apt.releases.hashicorp.com/gpg \
     && rm -rf /var/lib/apt/lists/*
 
 
-# ---------- Google Cloud CLI ----------
-RUN curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
-         | gpg --dearmor -o /etc/apt/keyrings/cloud.google.gpg \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
-         > /etc/apt/sources.list.d/google-cloud-sdk.list \
-    && apt-get update && apt-get install -y --no-install-recommends google-cloud-cli \
-    && rm -rf /var/lib/apt/lists/*
+# ---------- Google Cloud CLI (optional: --build-arg WITH_GCLOUD=0 to skip, saves ~1 GB) ----------
+ARG WITH_GCLOUD=1
+RUN if [ "$WITH_GCLOUD" = "1" ]; then \
+        curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
+            | gpg --dearmor -o /etc/apt/keyrings/cloud.google.gpg \
+        && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
+            > /etc/apt/sources.list.d/google-cloud-sdk.list \
+        && apt-get update && apt-get install -y --no-install-recommends google-cloud-cli \
+        && rm -rf /var/lib/apt/lists/*; \
+    else \
+        echo "Skipping google-cloud-cli (WITH_GCLOUD=$WITH_GCLOUD)"; \
+    fi
 
 # ---------- cloudflared (Cloudflare Tunnel client) ----------
 RUN ARCH=$(dpkg --print-architecture) \

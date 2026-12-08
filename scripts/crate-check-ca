@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Diagnose a corporate CA cert bundle for use with crate-build.
+# Diagnose a corporate CA cert bundle (~/docker-home/.corp-ca.pem) before the
+# container's entrypoint installs it into the system trust store at start.
 #
 # Usage:
 #   ./scripts/crate-check-ca                            # uses $CRATE_CORP_CA or ~/docker-home/.corp-ca.pem
@@ -104,9 +105,9 @@ section "summary"
 echo "  passed: $PASS"
 echo "  failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then
-    echo "  next:   ./scripts/crate-build"
+    echo "  next:   restart the container (docker compose up -d --force-recreate) so entrypoint.sh installs it"
     exit 0
 else
-    echo "  fix the above before rebuilding"
+    echo "  fix the above before (re)starting the container"
     exit 1
 fi

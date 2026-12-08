@@ -1,5 +1,5 @@
 # Session Notes
-_Last updated: Mon Dec 7, 2026, 8:55 PM PST_
+_Last updated: Mon Dec 7, 2026, ~11 PM PST_
 
 ## Project Context
 `crate` is a Docker-based personal Linux workstation image (Ubuntu 24.04, arm64) used as a persistent singleton dev sandbox. Ghostty on Mac connects to the container via `crate-connect`. The container mounts `~/docker-home` as `/home/crate` (persistent home) and `~/dev` as `/home/crate/dev`. Toolchain: wrangler, miniflare, glab, gh, terraform, vault, gcloud, cloudflared, flarectl, rclone, trivy, pandoc, opencode, claude-code, varlock, and (new) rustup + Playwright system libs.
@@ -7,61 +7,60 @@ _Last updated: Mon Dec 7, 2026, 8:55 PM PST_
 Runtime is decoupled from the git repo: `~/dev/crate` is source, `~/.local/opt/crate` is deployed runtime, `~/.local/bin` holds entry points. Run `./scripts/deploy` after repo changes. Per AGENTS.md: repo is source of truth; hot-patches to the running container are temporary until the image is rebuilt. Agent can't run `sudo` or `rm -rf`; Geoff runs those.
 
 ## Current Status
-Branch `fix/mcp-auth-regression`. Repo has been brought (mostly) into sync with the running container, but **nothing has been rebuilt or committed this session** (Geoff said "don't rebuild yet"). Uncommitted: `Dockerfile`, `README.md`, `scripts/crate-versions`, `scripts/mem-check`.
+Branch `fix/mcp-auth-regression`, committed but **not yet rebuilt or pushed**. This session redesigned the image as **one generic image everywhere**; work vs home "flavor" is data in the persistent home (`~/docker-home`) plus host `.env`. Geoff will pull the repo on his HOME Mac, build there (no WARP), push to a registry, and pull on the work Mac. Future crate development moves to the home machine.
 
-Earlier-session work (committed on branch, `748597c`): `oc()` wrapper does `exec opencode --auto`; the running container's `/etc/skel-devbox/bashrc.default` still lacks `--auto` (drift until rebuild). Not yet pushed past `11e9bab`/PR not opened.
-
-## Completed This Session
-- Confirmed `cloudflared` already in image + running container (no change needed).
-- Added Rust to `Dockerfile`: `RUSTUP_HOME=/usr/local/rustup` baked in image, proxies in `/usr/local/cargo/bin`, **`CARGO_HOME` left at default `~/.cargo`** (persistent) so `config.toml` (private registry) and `cargo install`ed binaries survive container recreation. `libssl-dev` added in the same layer (needed to build `harness-proxy`). PATH: `/usr/local/cargo/bin` first, `~/.cargo/bin` after `~/.local/bin`.
-- Drift audit (running container vs repo): `entrypoint.sh`, `xdg-open`, `profile.default`, `tui.json`, `glab-config.yml` identical; `bashrc.default` differs only by `--auto`; `mem-check` matches container but uncommitted; Playwright apt libs (installed by hand 2026-09-03) were missing from Dockerfile.
-- Added Playwright/headless-Chromium system libs block (33 packages from `/var/log/apt/history.log`) to `Dockerfile`, placed after `varlock`, before user creation.
-- README: added Rust and Playwright lines to Installed Tools.
-- `scripts/crate-versions`: added rustup/rustc lines.
-- Read the saved harnesses page (`tmp/Claude Code _ Harnesses.html`, text extract `tmp/cc.txt`) for enabling Claude Code at Cloudflare; analysed what's Cloudflare-specific vs home-Mac.
-- Audited the repo for Cloudflare-specific vs neutral pieces and proposed a work/home split design (no implementation yet).
+Changes this session (all committed):
+- Rust moved above the `ARG UID/GID/USERNAME` block (cache stability; `chmod -R a+rwX` instead of `chown`). Playwright libs + Rust added to image.
+- Corp CA **removed from the build** (`CORP_CA_B64` gone). `entrypoint.sh` now installs `~/.corp-ca.pem` into the trust store on every container start (first thing, before any network call).
+- `entrypoint.sh` runs `~/.crate/start.d/*.sh` hooks (sorted, every start, idempotent, non-fatal) -- the "flavor" mechanism.
+- gcloud is optional: `--build-arg WITH_GCLOUD=0` (compose passes `${WITH_GCLOUD:-1}`).
+- `compose.yaml`: `GITLAB_HOST: ${GITLAB_HOST:-gitlab.com}` (was hardcoded cfdata), `image: ${CRATE_IMAGE:-crate:latest}`.
+- `cf-glab-config.yml` replaced by `work/10-cloudflare-corp.sh` (self-contained startup hook). `work/` is the only corp-specific dir and can be split into a private repo.
+- New `scripts/crate-push` / `scripts/crate-pull` (Cloudflare managed registry; **untested**) and `docs/registry.md` (step-by-step for the home machine, GHCR fallback).
+- `.gitignore`/`.dockerignore` fixed (`tmp/`, `.locks/`, `.env.*`).
+- Local (gitignored) `.env` on the WORK Mac: dropped `CORP_CA_B64` (verified identical to `~/docker-home/.corp-ca.pem`), added `GITLAB_HOST=gitlab.cfdata.org`.
 
 ## Todo
-- [ ] Hot-patch running container (Geoff must run, sudo): `sudo apt-get install -y --no-install-recommends libssl-dev` (needed to `cargo install harness-proxy`; Dockerfile already has it).
-- [ ] Enable Claude Code via harness-proxy (per harnesses.cloudflare.dev/harnesses/claude-code): register crate SSH key (`~/.ssh/id_ed25519_crate.pub`) at gitlab.cfdata.org, `ssh-keyscan -H gitlab.cfdata.org >> ~/.ssh/known_hosts`, `cloudflared access login`, then `cargo install --locked --git ssh://git@gitlab.cfdata.org/cloudflare/devtools/ai/harness-proxy.git harness-proxy`. No systemd user session in container, so use `harness-proxy setup --claude-code` + `harness-proxy run` (foreground), not `--service`. Unknown whether proxy's browser sign-in needs a callback port (only 19876 and 8976 are mapped).
-- [ ] Decide on crate work/home split. Recommended design: single image; `compose.yaml` neutral (`GITLAB_HOST` default `gitlab.com`), `compose.work.yaml` / optional `compose.home.yaml` overrides chosen via `COMPOSE_FILE` in `.env`; flavor hook in `entrypoint.sh` running `$HOME/.crate/flavor.d/*.sh` (work: seed `cf-glab-config.yml`, start `harness-proxy run` if present); separate persistent homes per flavor (`~/docker-home-work` vs `-home`). Multi-stage targets only if a heavy work/home-only package appears. Needs Geoff's answers (below).
-- [ ] Commit the uncommitted repo changes on `fix/mcp-auth-regression` (ask first), then rebuild with `scripts/crate-build` when Geoff says go; verify post-recreation (`set` shows `oc` with `--auto`; `rustc --version`; Playwright libs; `harness-proxy` still present under `~/.cargo/bin`).
-- [ ] Fix `scripts/crate-versions`: prints `kubectl`/`helm` which aren't installed (delete those lines or install the tools).
-- [ ] Open PR `fix/mcp-auth-regression` → `main` only when Geoff says so.
-- [ ] Optional guardrail: diff check so `/etc/skel-devbox/bashrc.default` can't silently diverge from the repo again.
+- [ ] **Home machine:** follow `docs/registry.md` Part 1: `./scripts/crate-rebuild`, `./scripts/crate-push`. Verify/fix the untested push/pull scripts; if the Cloudflare registry rejects the image (size) or cross-account pull is awkward, use the GHCR fallback in the doc.
+- [ ] **Work Mac:** `./scripts/crate-pull` (or build locally with WARP off), `./scripts/deploy`, `docker compose up -d --force-recreate`. Check `docker logs crate` for "installed corporate CA" and that `GITLAB_HOST` is set in `.env`. Work `~/docker-home` already has the CA + glab/ssh config, so the hook is not needed there.
+- [ ] **TODO (deferred): automate/document creation + protection of `~/docker-home`** (bootstrap script for a fresh machine; backup story). Current one is fine; back it up by hand before big changes.
+- [ ] Post-recreate verification: `rustc --version`; `type oc` shows `exec opencode --auto`; Playwright libs present; `~/.cargo` intact; `gcloud --version` (if WITH_GCLOUD=1).
+- [ ] Enable Claude Code via harness-proxy (see earlier notes: register crate SSH key at gitlab.cfdata.org, `cloudflared access login`, `cargo install --locked --git ssh://git@gitlab.cfdata.org/cloudflare/devtools/ai/harness-proxy.git harness-proxy`; no systemd user session, so `harness-proxy run` foreground; could become a start.d hook). `libssl-dev` is now in the image.
+- [ ] Fix `scripts/crate-versions`: prints `kubectl`/`helm` which aren't installed.
+- [ ] Open PR `fix/mcp-auth-regression` -> `main` only when Geoff says so. Check whether the GitHub repo (`workingman/crate`) is public; the only corp-flavored content is `work/` (hostnames only).
+- [ ] Optional: CI (arm64 runner) to rebuild + push weekly; guardrail diff for `/etc/skel-devbox/bashrc.default`.
 
 ## Key Decisions Made
 | Decision | Rationale |
 |---|---|
-| Rust: toolchain in image (`/usr/local/rustup`), `CARGO_HOME` stays `~/.cargo` | `/home/crate` is a bind mount that shadows anything baked under it; but `~/.cargo/config.toml` and `cargo install`ed binaries (harness-proxy) must persist. Initial all-in-`/usr/local` layout rejected after reading the harness page. |
-| Do NOT delete `~/.cargo` after rebuild (reverses earlier advice) | It now holds registry config and soon `harness-proxy`. Stale proxies in `~/.cargo/bin` are harmless (image proxies come first on PATH; same RUSTUP_HOME). |
-| Playwright libs in image, browsers left in `~/.cache/ms-playwright` | Browsers persist in home; only OS libs/fonts/xvfb need to be in the image. |
-| Work/home split mostly at runtime (compose overrides + entrypoint hook + separate homes), not image layers | Almost nothing in the image is Cloudflare-only (wrangler/cloudflared/flarectl are public tools; harness-proxy can't be baked in because it needs Access login). Image stages would be near-empty. |
-| Not committing/rebuilding without being asked | Geoff: "don't rebuild yet". |
+| One generic image; flavor = `~/docker-home` contents + host `.env` | Almost nothing in the image was Cloudflare-only (wrangler/cloudflared/flarectl/terraform CF provider are public and wanted at home too). A separate work image/Dockerfile would hold one cert and a few files. `/home/crate` is already a bind mount, so it is the natural flavor switch. |
+| Corp CA installed at container start, not build | Image builds anywhere (home Mac, CI) and can be published. CA rotation = replace `~/.corp-ca.pem` + restart. Also fixes drift: compose claimed the entrypoint did this but it didn't. |
+| Generic `~/.crate/start.d` hook instead of work/home logic in the entrypoint | Flavors without image variants; work stuff lives in `work/`, splittable into its own repo. Geoff's work machine will just back up `~/docker-home` and never need the hook again. |
+| Build base on home Mac, publish to Cloudflare managed registry (GHCR fallback) | Avoids WARP TLS issues at build; work Mac only pulls. Registry is per-account, so pulling at work needs wrangler auth as the personal account (profile) -- unverified. |
+| gcloud optional via build arg | Geoff wants it, but it's ~1 GB. |
+| Rust: toolchain in image (`/usr/local/rustup`), `CARGO_HOME` stays `~/.cargo` | `~/.cargo/config.toml` (private registry) and `cargo install`ed binaries (harness-proxy) must persist across container recreation. |
+| Rust block above user ARGs, `chmod -R a+rwX` | A UID change no longer busts Rust/npm layers; single-user box so world-writable toolchain is acceptable. |
+| Playwright libs in image, browsers in `~/.cache/ms-playwright` | Only OS libs belong in the image. |
 
 ## Dead Ends / What Didn't Work
-- `curl` to `harnesses.cloudflare.dev` from the container only returns the Cloudflare Access login page (66 KB HTML, `tmp/harness-cc.html`); Geoff saved the real page manually to `tmp/`.
-- `docker` isn't available inside the container, so image/layer drift can only be inferred from file diffs, `/var/log/apt/history.log` and timestamps.
-- Agent can't `sudo`, so `libssl-dev` hot patch is deferred to Geoff.
+- `curl` to `harnesses.cloudflare.dev` from the container only returns the Access login page; the real page was saved manually to `tmp/` (gitignored).
+- `docker` isn't available inside the container; image drift can only be inferred from file diffs/apt history. (Note: some sessions run on the Mac directly, not in the container -- the dir is shared.)
+- No record found in the OpenCode DB of an earlier "base image + work Dockerfile" discussion; superseded by the single-image + home-mount design above.
 
 ## Relevant Files
 | File | Purpose |
 |---|---|
-| `Dockerfile` | Now includes Playwright libs block (after varlock) and Rust block (before npm volatile layer). |
-| `README.md` | Installed Tools list updated (Rust, Playwright). |
-| `scripts/crate-versions` | Version report; rustup/rustc added; has stale kubectl/helm lines. |
-| `compose.yaml` | Has `GITLAB_HOST: gitlab.cfdata.org` hardcoded, fixed `container_name: crate`, ports 19876 and 8976. Candidate for neutral default + override files. |
-| `cf-glab-config.yml` | Cloudflare corp overlay for glab + SSH; manual apply today. |
-| `entrypoint.sh` | Seeds dotfiles/SSH/cron; candidate home for the flavor hook. |
-| `tmp/cc.txt` | Plain-text extract of the Claude Code harness setup page. |
-| `scripts/crate-build`, `scripts/crate-rebuild`, `scripts/deploy` | Cached build, no-cache build, deploy to `~/.local`. |
+| `Dockerfile` | Generic image. Order: apt, yq, Node, gh, glab, terraform/vault, gcloud (optional), cloudflared, rclone, trivy, flarectl, wrangler, varlock, Playwright libs, Rust, user, npm volatile, COPYs. |
+| `entrypoint.sh` | Installs corp CA, seeds dotfiles/SSH/cron, runs `~/.crate/start.d` hooks. |
+| `compose.yaml` | Mounts `~/docker-home` -> `/home/crate`, `~/dev` -> `/home/crate/dev`; ports 19876, 8976; `GITLAB_HOST`/`CRATE_IMAGE`/`WITH_GCLOUD` from `.env`. |
+| `work/` | Cloudflare-corp-only bits (startup hook). |
+| `docs/registry.md` | How to publish/pull the image; written for the Claude on the home machine. |
+| `scripts/crate-build`, `crate-rebuild`, `crate-push`, `crate-pull`, `deploy`, `crate-check-ca` | Build, no-cache build, registry push/pull, deploy to `~/.local`, validate corp CA PEM. |
 
 ## Open Questions / Blockers
-- Will work and home crate ever run on the same Mac? (Drives per-flavor container name, ports, `crate-connect`.)
-- Do you want separate persistent homes per flavor (recommended)?
-- Is anything home-only that would conflict with work (a third layer)?
-- Does `harness-proxy` sign-in need a local callback port beyond 19876/8976?
-- Waiting on Geoff to run `sudo apt-get install libssl-dev` in the container.
+- Does the Cloudflare managed registry accept this image size, and does `registries credentials --pull --json` output contain `username`/`password`? (Untested; see `docs/registry.md`.)
+- Can the work Mac use a second wrangler auth profile for the personal account without disturbing the work login?
+- Does `harness-proxy` sign-in need a callback port beyond 19876/8976?
 
 ## Immediate Next Action
-Have Geoff run `sudo apt-get install -y --no-install-recommends libssl-dev` in the container, then install `harness-proxy` via `cargo install` and set up Claude Code (foreground `harness-proxy run`).
+On the home Mac: `git pull`, create `.env` (UID/GID), `./scripts/crate-rebuild`, then work through `docs/registry.md` Part 1.

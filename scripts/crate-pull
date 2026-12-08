@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Pull the crate image from the Cloudflare managed registry and tag it crate:latest
+# locally, so compose runs it unchanged. UNTESTED -- see docs/registry.md.
+#
+# Usage: CRATE_CF_ACCOUNT_ID=<id> ./scripts/crate-pull [tag]     (default tag: latest)
+# Auth:  wrangler must be logged in to the account that OWNS the registry (the
+#        personal account). CRATE_CF_PROFILE=<name> selects a wrangler auth profile.
+#        Uses short-lived (15 min) pull-only credentials -- no static token.
+# Then:  docker compose up -d --force-recreate
+set -euo pipefail
+
+TAG="${1:-latest}"
+ACCOUNT="${CRATE_CF_ACCOUNT_ID:?set CRATE_CF_ACCOUNT_ID to the account that owns the registry}"
+REG=registry.cloudflare.com
+REF="$REG/$ACCOUNT/crate:$TAG"
+DOCKER="$("$(cd "$(dirname "$0")" && pwd)/docker-bin")"
+
+WR=(npx --yes wrangler@latest); command -v wrangler >/dev/null 2>&1 && WR=(wrangler)
+PROFILE=(); [ -n "${CRATE_CF_PROFILE:-}" ] && PROFILE=(--profile "$CRATE_CF_PROFILE")
+
+CREDS="$("${WR[@]}" containers registries credentials "$REG" --pull --json ${PROFILE[@]+"${PROFILE[@]}"})"
+USER_="$(jq -r '.username // .user // empty' <<<"$CREDS")"
+PASS_="$(jq -r '.password // empty' <<<"$CREDS")"
+if [ -z "$USER_" ] || [ -z "$PASS_" ]; then
+    echo "crate-pull: couldn't find username/password in wrangler output (format unverified). Keys seen:" >&2
+    jq -r 'keys[]' <<<"$CREDS" >&2 || true
+    exit 1
+fi
+
+"$DOCKER" login "$REG" -u "$USER_" --password-stdin <<<"$PASS_"
+"$DOCKER" pull "$REF"
+"$DOCKER" tag "$REF" "crate:latest"
+echo "crate-pull: $REF -> crate:latest. Now: docker compose up -d --force-recreate"

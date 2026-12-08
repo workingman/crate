@@ -14,8 +14,9 @@ services:
         UID: ${UID}
         GID: ${GID}
         USERNAME: crate
-        CORP_CA_B64: ${CORP_CA_B64:-}
-    image: crate:latest
+        WITH_GCLOUD: ${WITH_GCLOUD:-1}
+    # Override CRATE_IMAGE in .env to run a prebuilt/pulled image (see README "Registry").
+    image: ${CRATE_IMAGE:-crate:latest}
     container_name: crate          # fixed name — docker exec crate bash always works
     hostname: crate
     stdin_open: true
@@ -30,10 +31,12 @@ services:
     volumes:
       - ~/docker-home:/home/crate
       - ~/dev:/home/crate/dev
-      # Corporate CA cert — optional. Place your cert at ~/docker-home/.corp-ca.pem
-      # on the host. entrypoint.sh installs it into the system trust store at startup.
-      # Without it, TLS-intercepting proxies (Cloudflare WARP, Zscaler, etc.) will fail.
+      # Per-machine flavor lives in ~/docker-home (this mount IS the "work/home" switch):
+      #   ~/.corp-ca.pem          corp CA; entrypoint.sh installs it into the system trust store
+      #                           at every start. Without it, TLS-intercepting proxies
+      #                           (Cloudflare WARP, Zscaler, etc.) will fail.
+      #   ~/.crate/start.d/*.sh   optional startup hooks run by entrypoint.sh (idempotent!)
     environment:
-      GITLAB_HOST: gitlab.cfdata.org
+      GITLAB_HOST: ${GITLAB_HOST:-gitlab.com}   # set per machine in .env
       VAULT_ADDR: http://vault:8200
     working_dir: /home/crate

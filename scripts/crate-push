@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Push the locally built crate image to the Cloudflare managed registry
+# (registry.cloudflare.com/<ACCOUNT_ID>/crate:<tag>). UNTESTED -- see docs/registry.md.
+#
+# Usage: ./scripts/crate-push [tag]     (default tag: latest)
+# Auth:  wrangler login (OAuth) on the account that owns the registry.
+#        CRATE_CF_PROFILE=<name> selects a wrangler auth profile, if you use them.
+set -euo pipefail
+
+TAG="${1:-latest}"
+LOCAL="crate:${TAG}"
+DOCKER="$("$(cd "$(dirname "$0")" && pwd)/docker-bin")"
+
+"$DOCKER" image inspect "$LOCAL" >/dev/null 2>&1 \
+    || { echo "crate-push: no local image $LOCAL -- run ./scripts/crate-build first" >&2; exit 1; }
+
+WR=(npx --yes wrangler@latest); command -v wrangler >/dev/null 2>&1 && WR=(wrangler)
+PROFILE=(); [ -n "${CRATE_CF_PROFILE:-}" ] && PROFILE=(--profile "$CRATE_CF_PROFILE")
+
+# wrangler shells out to docker; make sure it finds the right one.
+PATH="$(dirname "$DOCKER"):$PATH" "${WR[@]}" containers push "$LOCAL" --path-to-docker "$DOCKER" ${PROFILE[@]+"${PROFILE[@]}"}
+echo "crate-push: pushed $LOCAL. List with: ${WR[*]} containers images list"

@@ -8,6 +8,20 @@ set -euo pipefail
 
 SKEL=/etc/skel-devbox
 
+# Corporate CA (TLS-intercepting proxy, e.g. Cloudflare WARP): install from the
+# persistent home into the system trust store. Runs FIRST so every later network
+# call (ssh-keyscan, hooks, cargo, ...) already trusts it. The container's
+# /etc is ephemeral, so this runs on every (re)create; cmp makes restarts a no-op.
+CA_SRC="$HOME/.corp-ca.pem"
+CA_DST=/usr/local/share/ca-certificates/corp-ca.crt
+if [ -f "$CA_SRC" ] && ! cmp -s "$CA_SRC" "$CA_DST"; then
+    if sudo install -m 0644 "$CA_SRC" "$CA_DST" && sudo update-ca-certificates >/dev/null 2>&1; then
+        echo "crate: installed corporate CA from ~/.corp-ca.pem"
+    else
+        echo "crate: WARNING - failed to install ~/.corp-ca.pem" >&2
+    fi
+fi
+
 # Always write .bashrc as a thin shim — image is authoritative for defaults.
 cat > "$HOME/.bashrc" <<'EOF'
 # ============================================================
@@ -89,6 +103,20 @@ CRON_SRC="$HOME/dev/cust/scripts/crontab"
 if [ -f "$CRON_SRC" ]; then
     crontab "$CRON_SRC"
     sudo service cron start || sudo service cron restart
+fi
+
+# Startup hooks: ~/.crate/start.d/*.sh (sorted), run as this user on EVERY container
+# start, so they must be idempotent (use a sentinel file for one-time work). This is
+# how a given ~/docker-home becomes a "flavor" (work, home, ...) without a different
+# image. A failing hook warns but never blocks startup. Hooks run synchronously --
+# background anything long-lived (e.g. a proxy) with nohup/&. Not re-run by
+# `docker exec` sessions. Example: work/10-cloudflare-corp.sh in the repo.
+if [ -d "$HOME/.crate/start.d" ]; then
+    for hook in "$HOME"/.crate/start.d/*.sh; do
+        [ -f "$hook" ] || continue
+        echo "crate: running hook $(basename "$hook")"
+        bash "$hook" || echo "crate: WARNING - hook $(basename "$hook") exited non-zero" >&2
+    done
 fi
 
 exec "$@"

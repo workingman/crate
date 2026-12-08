@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Incremental build of the crate image via docker compose.
-# Build args (UID/GID/USERNAME) and the corp CA (CORP_CA_B64) come from .env +
-# compose.yaml. See README "Corporate CA cert" to (re)generate CORP_CA_B64.
+# Build args (UID/GID/USERNAME/WITH_GCLOUD) come from .env + compose.yaml. The
+# image carries no corp CA (installed at container start from ~/.corp-ca.pem), so
+# build on a network without TLS interception (or pull instead: scripts/crate-pull).
 set -euo pipefail
 
 CRATE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
