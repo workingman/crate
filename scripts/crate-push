@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
-# Push the locally built crate image to the Cloudflare managed registry
-# (registry.cloudflare.com/<ACCOUNT_ID>/crate:<tag>). UNTESTED -- see docs/registry.md.
+# Push the locally built crate image to a registry (Docker Hub, private repo).
+# UNTESTED -- see docs/registry.md.
 #
-# Usage: ./scripts/crate-push [tag]     (default tag: latest)
-# Auth:  wrangler login (OAuth) on the account that owns the registry.
-#        CRATE_CF_PROFILE=<name> selects a wrangler auth profile, if you use them.
+# Usage: ./scripts/crate-push [extra-tag]    e.g. ./scripts/crate-push 2026-12-08
+#   Always pushes :latest; also pushes :<extra-tag> if given.
+# Config: CRATE_REGISTRY_IMAGE=<dockerhub-user>/crate  (env or this repo's .env)
+# Auth:   `docker login` first (interactive; the token lives in the Keychain).
 set -euo pipefail
 
-TAG="${1:-latest}"
-LOCAL="crate:${TAG}"
-DOCKER="$("$(cd "$(dirname "$0")" && pwd)/docker-bin")"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+DOCKER="$("$HERE/docker-bin")"
 
-"$DOCKER" image inspect "$LOCAL" >/dev/null 2>&1 \
-    || { echo "crate-push: no local image $LOCAL -- run ./scripts/crate-build first" >&2; exit 1; }
+# Read CRATE_REGISTRY_IMAGE from env, else the repo .env (grep, not source: UID is readonly in bash).
+IMAGE="${CRATE_REGISTRY_IMAGE:-$(grep -E '^CRATE_REGISTRY_IMAGE=' "$HERE/../.env" 2>/dev/null | tail -1 | cut -d= -f2-)}"
+: "${IMAGE:?set CRATE_REGISTRY_IMAGE=<dockerhub-user>/crate in .env or the environment}"
 
-WR=(npx --yes wrangler@latest); command -v wrangler >/dev/null 2>&1 && WR=(wrangler)
-PROFILE=(); [ -n "${CRATE_CF_PROFILE:-}" ] && PROFILE=(--profile "$CRATE_CF_PROFILE")
+"$DOCKER" image inspect crate:latest >/dev/null 2>&1 \
+    || { echo "crate-push: no local image crate:latest -- run ./scripts/crate-build first" >&2; exit 1; }
 
-# wrangler shells out to docker; make sure it finds the right one.
-PATH="$(dirname "$DOCKER"):$PATH" "${WR[@]}" containers push "$LOCAL" --path-to-docker "$DOCKER" ${PROFILE[@]+"${PROFILE[@]}"}
-echo "crate-push: pushed $LOCAL. List with: ${WR[*]} containers images list"
+TAGS=(latest); [ -n "${1:-}" ] && TAGS+=("$1")
+for t in "${TAGS[@]}"; do
+    "$DOCKER" tag crate:latest "$IMAGE:$t"
+    "$DOCKER" push "$IMAGE:$t"
+done
+echo "crate-push: pushed $IMAGE:{${TAGS[*]}}"

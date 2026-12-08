@@ -189,10 +189,12 @@ it can move to its own private repo without touching anything else.
 
 ## Registry (build once at home, pull on work)
 
-Build the image on an un-intercepted machine and publish it to the Cloudflare managed registry
-(`scripts/crate-push`); other machines pull it (`scripts/crate-pull`) instead of building. Full
-instructions, caveats and the GHCR fallback are in [`docs/registry.md`](docs/registry.md). These scripts
-are untested as of this writing.
+Build the image on an un-intercepted machine and publish it to a **private Docker Hub repo**
+(`scripts/crate-push`); other machines pull it (`scripts/crate-pull`) instead of building. Set
+`CRATE_REGISTRY_IMAGE=<dockerhub-user>/crate` in `.env`. Full instructions are in
+[`docs/registry.md`](docs/registry.md). Keep the repo private: the image bundles claude-code, which is
+proprietary. The scripts are untested as of this writing. Moving to the Cloudflare managed registry later is
+a tracked TODO (same doc).
 
 ---
 
