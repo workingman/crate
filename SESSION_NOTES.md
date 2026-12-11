@@ -21,6 +21,7 @@ Branch `fix/mcp-auth-regression` is **pushed** (head `ea6a95c`) and Geoff is mer
 - Local (gitignored) `.env` on the WORK Mac: dropped `CORP_CA_B64` (verified identical to `~/docker-home/.corp-ca.pem`), added `GITLAB_HOST=gitlab.cfdata.org`.
 
 ## Todo
+- [ ] **New thread: host integration for AI agents** -- spec in `docs/host-integration-spec.md` (host networking for any-port/OAuth, crate-bridge on the Mac for `open` + clipboard images, `wl-paste`/`xclip` shims, `/Users` path alias, terminal/notifications/clock-skew seams). First step: verify Lima forwards ports from a `network_mode: host` container.
 - [ ] **Home machine:** follow `docs/registry.md` Parts 1-2: create private Docker Hub repo `crate`, set `CRATE_REGISTRY_IMAGE` in `.env`, `./scripts/crate-rebuild`, `./scripts/crate-push`. Verify/fix the untested push/pull scripts.
 - [ ] **TODO (later): move image hosting to the Cloudflare managed registry** (short-lived creds, dogfooding). Research notes + open questions are in `docs/registry.md` TODO section.
 - [ ] **Work Mac:** `docker login` (read-only token), `./scripts/crate-pull` (or build locally with WARP off), `./scripts/deploy`, `docker compose up -d --force-recreate`. Check `docker logs crate` for "installed corporate CA" and that `GITLAB_HOST` is set in `.env`. Work `~/docker-home` already has the CA + glab/ssh config, so the hook is not needed there.
