@@ -1,67 +1,96 @@
 # Session Notes
-_Last updated: Mon Dec 7, 2026, ~11:30 PM PST_
+_Last updated: Fri Dec 11, 2026, ~11:40 AM (UTC-7)_
 
 ## Project Context
-`crate` is a Docker-based personal Linux workstation image (Ubuntu 24.04, arm64) used as a persistent singleton dev sandbox. Ghostty on Mac connects to the container via `crate-connect`. The container mounts `~/docker-home` as `/home/crate` (persistent home) and `~/dev` as `/home/crate/dev`. Toolchain: wrangler, miniflare, glab, gh, terraform, vault, gcloud, cloudflared, flarectl, rclone, trivy, pandoc, opencode, claude-code, varlock, and (new) rustup + Playwright system libs.
+`crate` is a Docker-based personal Linux workstation image (Ubuntu 24.04, arm64). It runs as one persistent container, used as a dev sandbox and as the host for AI coding agents (opencode, Claude Code). It runs on Colima/Lima on a Mac. Ghostty on the Mac connects via `crate-connect` (`docker exec -it crate bash -l`). The container mounts `~/docker-home` as `/home/crate` (persistent home; also the work/home "flavor" switch) and `~/dev` as `/home/crate/dev`.
 
-Runtime is decoupled from the git repo: `~/dev/crate` is source, `~/.local/opt/crate` is deployed runtime, `~/.local/bin` holds entry points. Run `./scripts/deploy` after repo changes. Per AGENTS.md: repo is source of truth; hot-patches to the running container are temporary until the image is rebuilt. Agent can't run `sudo` or `rm -rf`; Geoff runs those.
+Toolchain: wrangler, glab, gh, terraform, vault, gcloud (optional), cloudflared, flarectl, rclone, trivy, pandoc, opencode, claude-code, varlock, rustup, and the Playwright system libraries.
+
+The runtime is decoupled from the repo. `~/dev/crate` is the source; `~/.local/opt/crate` is the deployed runtime; `~/.local/bin` holds the entry points. Run `./scripts/deploy` after repo changes. The repo is the source of truth, and hot-patches to the running container are temporary until the image is rebuilt. The agent can't run `sudo` or `rm -rf`; Geoff runs those.
 
 ## Current Status
-Branch `fix/mcp-auth-regression` is **pushed** (head `ea6a95c`) and Geoff is merging the PR to `main` himself (no `gh` on the work Mac; PR opened via the GitHub compare URL). The image has **not been rebuilt or published yet**. This session redesigned the image as **one generic image everywhere**; work vs home "flavor" is data in the persistent home (`~/docker-home`) plus host `.env`. Geoff will pull the repo on his HOME Mac, build there (no WARP), push to a registry, and pull on the work Mac. Future crate development moves to the home machine.
+**Two threads are in flight on branch `fix/mcp-auth-regression`** (pushed, head `6890074`, **not yet merged to `main`**; Geoff merges it himself via a GitHub compare URL, since the work Mac has no `gh`).
+
+1. **Generic image + registry (from the last session):** one image for every machine. Work vs home differences live in `~/docker-home` plus the host `.env`. The image is not yet rebuilt or published. The plan is to build on the HOME Mac (no WARP), push to a private Docker Hub repo, and pull on the work Mac.
+2. **Host integration for AI agents (this session):** spec written and checked in at `docs/host-integration-spec.md`. Nothing is implemented yet.
+
+**Uncommitted in the working tree:** `README.md` and `compose.yaml` add fixed ports `8787-8789` (wrangler dev) and `5173` (vite). This is an interim fix. Revert it once host networking (spec section A) is proven. It only exists on the work Mac's checkout.
 
 ## Completed This Session
-- Rust moved above the `ARG UID/GID/USERNAME` block (cache stability; `chmod -R a+rwX` instead of `chown`). Playwright libs + Rust added to image.
-- Corp CA **removed from the build** (`CORP_CA_B64` gone). `entrypoint.sh` now installs `~/.corp-ca.pem` into the trust store on every container start (first thing, before any network call).
-- `entrypoint.sh` runs `~/.crate/start.d/*.sh` hooks (sorted, every start, idempotent, non-fatal) -- the "flavor" mechanism.
-- gcloud is optional: `--build-arg WITH_GCLOUD=0` (compose passes `${WITH_GCLOUD:-1}`).
-- `compose.yaml`: `GITLAB_HOST: ${GITLAB_HOST:-gitlab.com}` (was hardcoded cfdata), `image: ${CRATE_IMAGE:-crate:latest}`.
-- `cf-glab-config.yml` replaced by `work/10-cloudflare-corp.sh` (self-contained startup hook). `work/` is the only corp-specific dir and can be split into a private repo.
-- New `scripts/crate-push` / `scripts/crate-pull` (private **Docker Hub** repo via `CRATE_REGISTRY_IMAGE`; **untested**) and `docs/registry.md` (step-by-step for the home machine).
-- `.gitignore`/`.dockerignore` fixed (`tmp/`, `.locks/`, `.env.*`).
-- Local (gitignored) `.env` on the WORK Mac: dropped `CORP_CA_B64` (verified identical to `~/docker-home/.corp-ca.pem`), added `GITLAB_HOST=gitlab.cfdata.org`.
+- Diagnosed why image paste fails. opencode's Linux Ctrl-V path runs `wl-paste -t image/png`, then `xclip -selection clipboard -t image/png -o`; neither exists in the container. Verified with `strings` on the opencode binary.
+- Confirmed from inside the container:
+  - `host.docker.internal` resolves to `192.168.5.2` (the Lima host gateway).
+  - `TERM=xterm`, no `COLORTERM`, no `xterm-ghostty` terminfo.
+  - `TZ` is unset (UTC).
+  - No `SSH_AUTH_SOCK`.
+  - tmux is installed.
+- Explained the hostname mechanics: `network_mode: host` shares the UTS namespace, so the container takes the Colima VM hostname `colima`, and compose rejects `hostname:` with it.
+- Wrote `docs/host-integration-spec.md`. It covers:
+  - an inventory of 15 seams;
+  - designs A-K: host networking, crate-bridge, clipboard shims, `/Users` path alias, OSC 52 copy-out, terminal fidelity, OSC 9 notifications, a tmux session option, clock skew, SSH agent forwarding, CDP to Mac Chrome;
+  - the `crate-doctor` plan, a security summary, rollout order and open questions.
+- Committed and pushed `6890074`.
 
 ## Todo
-- [ ] **New thread: host integration for AI agents** -- spec in `docs/host-integration-spec.md` (host networking for any-port/OAuth, crate-bridge on the Mac for `open` + clipboard images, `wl-paste`/`xclip` shims, `/Users` path alias, terminal/notifications/clock-skew seams). First step: verify Lima forwards ports from a `network_mode: host` container.
-- [ ] **Home machine:** follow `docs/registry.md` Parts 1-2: create private Docker Hub repo `crate`, set `CRATE_REGISTRY_IMAGE` in `.env`, `./scripts/crate-rebuild`, `./scripts/crate-push`. Verify/fix the untested push/pull scripts.
-- [ ] **TODO (later): move image hosting to the Cloudflare managed registry** (short-lived creds, dogfooding). Research notes + open questions are in `docs/registry.md` TODO section.
-- [ ] **Work Mac:** `docker login` (read-only token), `./scripts/crate-pull` (or build locally with WARP off), `./scripts/deploy`, `docker compose up -d --force-recreate`. Check `docker logs crate` for "installed corporate CA" and that `GITLAB_HOST` is set in `.env`. Work `~/docker-home` already has the CA + glab/ssh config, so the hook is not needed there.
-- [ ] **TODO (deferred): automate/document creation + protection of `~/docker-home`** (bootstrap script for a fresh machine; backup story). Current one is fine; back it up by hand before big changes.
-- [ ] Post-recreate verification: `rustc --version`; `type oc` shows `exec opencode --auto`; Playwright libs present; `~/.cargo` intact; `gcloud --version` (if WITH_GCLOUD=1).
-- [ ] Enable Claude Code via harness-proxy (see earlier notes: register crate SSH key at gitlab.cfdata.org, `cloudflared access login`, `cargo install --locked --git ssh://git@gitlab.cfdata.org/cloudflare/devtools/ai/harness-proxy.git harness-proxy`; no systemd user session, so `harness-proxy run` foreground; could become a start.d hook). `libssl-dev` is now in the image.
-- [ ] Fix `scripts/crate-versions`: prints `kubectl`/`helm` which aren't installed.
-- [ ] Confirm the PR merged and the home Mac is on `main`. Check whether `workingman/crate` is public; the only corp-flavored content is `work/` (hostnames only). Optionally `brew install gh` for next time.
-- [ ] Optional: CI (arm64 runner) to rebuild + push weekly; guardrail diff for `/etc/skel-devbox/bashrc.default`.
+- [ ] **Immediate:** test the key assumption of the host-integration spec. Temporarily run a container with `network_mode: host` and a listener (`python3 -m http.server 4242 --bind 127.0.0.1`), then `curl 127.0.0.1:4242` on the Mac. Note the Colima VM type (`colima status`: vz or qemu).
+- [ ] Host integration, in rollout order (see the spec):
+  - [ ] **A:** host networking + `CRATE_NAME` in `PS1`; `VAULT_ADDR=http://127.0.0.1:8200`; drop `ports:`, `crate-net` and `hostname:`; remove the `--callback-host` wrapper; revert the uncommitted fixed-port diff.
+  - [ ] **D:** `/Users/$MAC_USER/dev` symlink to `/home/crate/dev` in `entrypoint.sh`.
+  - [ ] **B + C:** crate-bridge (Mac launchd agent, Python stdlib, loopback, bearer token at `~/docker-home/.crate/bridge-token`, verbs: health/open/clipboard-image/(clipboard-text)/(notify)), `wl-paste` + `xclip` shims, xdg-open goes through the bridge, `scripts/deploy` installs the plist.
+  - [ ] **F, G, E:** pass `TERM`/`COLORTERM`/`TERM_PROGRAM` through `crate-connect` + Ghostty terminfo in the image; `crate-notify` (OSC 9) wired into opencode and Claude Code hooks; check whether OSC 52 copy-out works.
+  - [ ] **I:** `crate-doctor` (checks every seam, including clock skew).
+  - [ ] Optional: tmux sessions (H), Colima SSH agent (J), CDP to Chrome (K), `TZ` in `.env`, file-watch/performance measurements.
+- [ ] Image/registry thread (still pending from the last session):
+  - [ ] **Home Mac:** `git pull` (this branch, or `main` once merged), create `.env` (UID/GID), `./scripts/crate-rebuild`, then `docs/registry.md` Parts 1-2: private Docker Hub repo `crate`, `CRATE_REGISTRY_IMAGE`, `./scripts/crate-push`. The push/pull scripts are untested.
+  - [ ] **Work Mac:** `docker login` (read-only token), `./scripts/crate-pull`, `./scripts/deploy`, `docker compose up -d --force-recreate`. Check `docker logs crate` for "installed corporate CA" and that `.env` has `GITLAB_HOST`.
+  - [ ] After recreating, verify: `rustc --version`; `type oc` shows `exec opencode --auto`; Playwright libs present; `~/.cargo` intact; `gcloud --version`.
+  - [ ] Later: move image hosting to the Cloudflare managed registry (notes in `docs/registry.md`).
+  - [ ] Deferred: bootstrap/backup story for `~/docker-home`.
+- [ ] Claude Code via harness-proxy:
+  - register the crate SSH key at gitlab.cfdata.org;
+  - `cloudflared access login`;
+  - `cargo install --locked --git ssh://git@gitlab.cfdata.org/cloudflare/devtools/ai/harness-proxy.git harness-proxy`;
+  - run `harness-proxy run` in the foreground (could become a start.d hook).
+- [ ] Fix `scripts/crate-versions` (it prints kubectl/helm, which aren't installed).
+- [ ] Confirm the PR is merged; check whether `workingman/crate` is public (the only corp content is in `work/`).
+- [ ] Optional: CI (arm64) weekly rebuild + push.
 
 ## Key Decisions Made
 | Decision | Rationale |
 |---|---|
-| One generic image; flavor = `~/docker-home` contents + host `.env` | Almost nothing in the image was Cloudflare-only (wrangler/cloudflared/flarectl/terraform CF provider are public and wanted at home too). A separate work image/Dockerfile would hold one cert and a few files. `/home/crate` is already a bind mount, so it is the natural flavor switch. |
-| Corp CA installed at container start, not build | Image builds anywhere (home Mac, CI) and can be published. CA rotation = replace `~/.corp-ca.pem` + restart. Also fixes drift: compose claimed the entrypoint did this but it didn't. |
-| Generic `~/.crate/start.d` hook instead of work/home logic in the entrypoint | Flavors without image variants; work stuff lives in `work/`, splittable into its own repo. Geoff's work machine will just back up `~/docker-home` and never need the hook again. |
-| Build on home Mac, publish to a PRIVATE Docker Hub repo | Avoids WARP TLS issues at build; work Mac only pulls. Chosen over the Cloudflare registry for simplicity (that one is per-account, size/cross-account pull unverified) -- Cloudflare registry is a tracked TODO. Must stay private: image bundles proprietary claude-code. Costs one read-only static token on the work Mac (Keychain-stored). |
-| gcloud optional via build arg | Geoff wants it, but it's ~1 GB. |
-| Rust: toolchain in image (`/usr/local/rustup`), `CARGO_HOME` stays `~/.cargo` | `~/.cargo/config.toml` (private registry) and `cargo install`ed binaries (harness-proxy) must persist across container recreation. |
-| Rust block above user ARGs, `chmod -R a+rwX` | A UID change no longer busts Rust/npm layers; single-user box so world-writable toolchain is acceptable. |
-| Playwright libs in image, browsers in `~/.cache/ms-playwright` | Only OS libs belong in the image. |
+| Host networking (`network_mode: host`) for "any port" access and OAuth callbacks, not Cloudflare Tunnel | Lima auto-forwards every listening TCP port in the VM to Mac `127.0.0.1`, so the container's localhost becomes the Mac's localhost. A tunnel gives a public URL for one port and can't satisfy redirect URIs hardcoded to `127.0.0.1`; it stays a separate "share with a customer" recipe. Cost: lose `crate-net`/`hostname`, prompt shows `colima`, silent clashes with Mac ports, Colima-only. |
+| Small Mac-side "crate-bridge" with an allow-list of verbs, not a generic command relay | Geoff accepts a light host helper. Agents run in `--auto`, so treat the container as untrusted: only http(s) `open`, clipboard **images only** (never text), optional notify/clipboard-write; loopback bind + token + reject requests with an `Origin` header. |
+| Shim `wl-paste`/`xclip` in the image rather than patching agents | That's exactly what opencode already calls (and probably Claude Code too); zero agent changes. |
+| `/Users/<mac-user>/dev` to `/home/crate/dev` symlink | Ghostty drag-and-drop pastes Mac paths; the alias makes them resolve. Replaces the `scrn` workflow. |
+| Python stdlib (or Swift) for the bridge, no brew dependencies | Keeps the host footprint minimal. |
+| (Earlier) One generic image; flavor = `~/docker-home` + `.env`; corp CA installed at start; `~/.crate/start.d` hooks; private Docker Hub; optional gcloud; Rust toolchain in the image with `CARGO_HOME=~/.cargo` | See git history and `docs/registry.md` for the rationale. |
 
 ## Dead Ends / What Didn't Work
-- `curl` to `harnesses.cloudflare.dev` from the container only returns the Access login page; the real page was saved manually to `tmp/` (gitignored).
-- `docker` isn't available inside the container; image drift can only be inferred from file diffs/apt history. (Note: some sessions run on the Mac directly, not in the container -- the dir is shared.)
-- No record found in the OpenCode DB of an earlier "base image + work Dockerfile" discussion; superseded by the single-image + home-mount design above.
+- Running `strings` on the opencode binary without a tight grep dumps huge minified JS. Always grep narrowly with `-oE '.{0,80}pattern.{0,80}'`.
+- Cloudflare Tunnel for local port routing: wrong tool (see Decisions).
+- (Earlier) `curl` to `harnesses.cloudflare.dev` from the container returns only the Access login page. `docker` isn't available inside the container.
 
 ## Relevant Files
 | File | Purpose |
 |---|---|
-| `Dockerfile` | Generic image. Order: apt, yq, Node, gh, glab, terraform/vault, gcloud (optional), cloudflared, rclone, trivy, flarectl, wrangler, varlock, Playwright libs, Rust, user, npm volatile, COPYs. |
-| `entrypoint.sh` | Installs corp CA, seeds dotfiles/SSH/cron, runs `~/.crate/start.d` hooks. |
-| `compose.yaml` | Mounts `~/docker-home` -> `/home/crate`, `~/dev` -> `/home/crate/dev`; ports 19876, 8976; `GITLAB_HOST`/`CRATE_IMAGE`/`WITH_GCLOUD` from `.env`. |
-| `work/` | Cloudflare-corp-only bits (startup hook). |
-| `docs/registry.md` | How to publish/pull the image; written for the Claude on the home machine. |
-| `scripts/crate-build`, `crate-rebuild`, `crate-push`, `crate-pull`, `deploy`, `crate-check-ca` | Build, no-cache build, registry push/pull, deploy to `~/.local`, validate corp CA PEM. |
+| `docs/host-integration-spec.md` | **The spec for this thread**: seams, designs A-K, security, rollout order, open questions |
+| `compose.yaml` | Ports/network/mounts; will change to `network_mode: host` under spec A (has the uncommitted fixed-port diff) |
+| `crate-connect` | Mac entry point (`docker exec`); will pass TERM vars and optionally use tmux |
+| `xdg-open` | Container shim that prints URLs; will call the bridge first |
+| `entrypoint.sh` | CA install, dotfile seeding, start.d hooks; will add the `/Users` alias |
+| `bashrc.default` | Has the `wrangler login --callback-host` wrapper (to remove under A) and the PS1 to change |
+| `Dockerfile` | Generic image; will add the shims and Ghostty terminfo |
+| `scripts/deploy` | Deploys runtime to `~/.local`; will install the bridge and its launchd plist |
+| `docs/registry.md` | Image publish/pull guide (home machine) |
+| `~/dev/vault/compose.yaml` | Vault publishes `127.0.0.1:8200`; reachable under host networking |
 
 ## Open Questions / Blockers
-- Do the untested `crate-push`/`crate-pull` scripts work as written? (See `docs/registry.md`.)
-- Does `harness-proxy` sign-in need a callback port beyond 19876/8976?
+- Does Lima forward ports from a `network_mode: host` container on Geoff's VM type (vz vs qemu)? Everything in spec A depends on this.
+- What exact clipboard command does Claude Code use on Linux? Does it need `xclip -t TARGETS`?
+- Is `/usr/bin/python3` available on both Macs without the Command Line Tools? If not, write the bridge in Swift.
+- Does opencode copy-out fall back to OSC 52 when `wl-copy` is absent, and does Ghostty honour it over `docker exec`?
+- Does Colima resync the VM clock after Mac sleep?
+- Do the untested `crate-push`/`crate-pull` scripts work? Does harness-proxy sign-in need extra callback ports? (Host networking would make the second question moot.)
 
 ## Immediate Next Action
-On the home Mac: `git pull`, create `.env` (UID/GID), `./scripts/crate-rebuild`, then work through `docs/registry.md`.
+On a Mac, test whether a `network_mode: host` container's `127.0.0.1` listener is reachable at the Mac's `127.0.0.1` (spec section A verification), then implement A.
